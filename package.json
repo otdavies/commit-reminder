@@ -1,0 +1,71 @@
+{
+  "name": "commit-reminder",
+  "displayName": "Commit Reminder",
+  "description": "Reminds you to commit when changes exceed configurable thresholds",
+  "version": "1.0.0",
+  "publisher": "your-publisher-name",
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "git",
+    "commit",
+    "reminder",
+    "productivity"
+  ],
+  "icon": "icon.png",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Commit Reminder",
+      "properties": {
+        "commitReminder.thresholds.low": {
+          "type": "number",
+          "default": 50,
+          "description": "Low threshold for changed lines (green)"
+        },
+        "commitReminder.thresholds.medium": {
+          "type": "number",
+          "default": 200,
+          "description": "Medium threshold for changed lines (yellow)"
+        },
+        "commitReminder.thresholds.high": {
+          "type": "number",
+          "default": 400,
+          "description": "High threshold for changed lines (red)"
+        },
+        "commitReminder.pollingInterval": {
+          "type": "number",
+          "default": 5000,
+          "description": "How often to check for changes (milliseconds)"
+        },
+        "commitReminder.soundEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Play sound when crossing thresholds"
+        },
+        "commitReminder.showPopupWarning": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show popup warning when crossing high threshold"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.74.0",
+    "@types/node": "^18.x",
+    "typescript": "^5.0.0"
+  }
+}

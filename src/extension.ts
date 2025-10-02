@@ -26,7 +26,7 @@ class CommitReminderExtension {
             100
         );
         this.m_statusBarItem.command = 'commitReminder.generateCommit';
-        
+
         this.m_currentState = {
             level: 'none',
             lines: 0,
@@ -35,11 +35,11 @@ class CommitReminderExtension {
         };
 
         this.m_outputChannel = vscode.window.createOutputChannel('Commit Reminder');
-        
+
         context.subscriptions.push(this.m_statusBarItem);
         context.subscriptions.push(this.m_outputChannel);
         context.subscriptions.push(
-            vscode.commands.registerCommand('commitReminder.generateCommit', 
+            vscode.commands.registerCommand('commitReminder.generateCommit',
                 () => this.handleStatusBarClick())
         );
     }
@@ -47,7 +47,7 @@ class CommitReminderExtension {
     public async activate(): Promise<void> {
         this.updateStatusBar();
         this.m_statusBarItem.show();
-        
+
         await this.startMonitoring();
     }
 
@@ -60,10 +60,10 @@ class CommitReminderExtension {
     private async startMonitoring(): Promise<void> {
         const config = vscode.workspace.getConfiguration('commitReminder');
         const interval = config.get<number>('pollingInterval', 5000);
-        
+
         // Initial check
         await this.checkGitChanges();
-        
+
         // Set up polling
         this.m_pollingTimer = setInterval(async () => {
             await this.checkGitChanges();
@@ -77,24 +77,24 @@ class CommitReminderExtension {
         }
 
         const rootPath = workspaceFolders[0].uri.fsPath;
-        
+
         try {
             // Get both staged and unstaged changes
             const { stdout: diffStat } = await execAsync(
-                'git diff --stat && git diff --cached --stat',
+                'git diff HEAD --shortstat',
                 { cwd: rootPath }
             );
-            
+
             const lines = this.parseGitDiffStat(diffStat);
             const newState = this.determineThresholdState(lines);
-            
+
             if (newState.level !== this.m_currentState.level) {
-                await this.onThresholdCrossed(this.m_currentState.level, newState.level);
+                await this.onThresholdCrossed(this.m_currentState.level, newState.level, newState);
             }
-            
+
             this.m_currentState = newState;
             this.updateStatusBar();
-            
+
         } catch (error) {
             // Not a git repository or other error - hide status bar
             this.m_statusBarItem.hide();
@@ -106,23 +106,27 @@ class CommitReminderExtension {
             return 0;
         }
 
-        let totalLines = 0;
+        let additions = 0;
+        let deletions = 0;
         const lines = diffStat.split('\n');
-        
-        // Parse lines like: " 3 files changed, 120 insertions(+), 45 deletions(-)"
+
+        // Example: " 3 files changed, 12 insertions(+), 9 deletions(-)"
         for (const line of lines) {
-            const match = line.match(/(\d+)\s+insertions?\(\+\)/);
-            const deletionMatch = line.match(/(\d+)\s+deletions?\(-\)/);
-            
-            if (match) {
-                totalLines += parseInt(match[1], 10);
+            const addMatch = line.match(/(\d+)\s+insertions?\(\+\)/);
+            if (addMatch) {
+                additions += parseInt(addMatch[1], 10);
             }
-            if (deletionMatch) {
-                totalLines += parseInt(deletionMatch[1], 10);
+            const delMatch = line.match(/(\d+)\s+deletions?\(-\)/);
+            if (delMatch) {
+                deletions += parseInt(delMatch[1], 10);
             }
         }
-        
-        return totalLines;
+
+        // Logical lines changed: count a modified line once (max of adds/deletes)
+        if (additions === 0 && deletions === 0) {
+            return 0;
+        }
+        return Math.max(additions, deletions);
     }
 
     private determineThresholdState(lines: number): ThresholdState {
@@ -169,22 +173,22 @@ class CommitReminderExtension {
         }
     }
 
-    private async onThresholdCrossed(oldLevel: string, newLevel: string): Promise<void> {
+    private async onThresholdCrossed(oldLevel: string, newLevel: string, newState: ThresholdState): Promise<void> {
         const levelOrder = ['none', 'low', 'medium', 'high'];
         const oldIndex = levelOrder.indexOf(oldLevel);
         const newIndex = levelOrder.indexOf(newLevel);
-        
+
         // Only notify when crossing upward
         if (newIndex > oldIndex) {
             await this.playNotificationSound();
-            
+
             // Show popup warning for high threshold
             if (newLevel === 'high' && !this.m_hasShownHighWarning) {
                 const config = vscode.workspace.getConfiguration('commitReminder');
                 if (config.get<boolean>('showPopupWarning', true)) {
                     this.m_hasShownHighWarning = true;
                     vscode.window.showWarningMessage(
-                        `⚠️ You have ${this.m_currentState.lines} lines of changes! Consider committing soon to keep changes manageable.`,
+                        `⚠️ You have ${newState.lines} lines of changes! Consider committing soon to keep changes manageable.`,
                         'Generate Commit Message'
                     ).then(selection => {
                         if (selection === 'Generate Commit Message') {
@@ -194,7 +198,7 @@ class CommitReminderExtension {
                 }
             }
         }
-        
+
         this.m_lastThreshold = newLevel as any;
     }
 
@@ -203,7 +207,7 @@ class CommitReminderExtension {
         if (!config.get<boolean>('soundEnabled', true)) {
             return;
         }
-        
+
         // VSCode doesn't have built-in sound API, so we use system beep
         // This works on Windows, Mac, and Linux
         try {
@@ -220,15 +224,15 @@ class CommitReminderExtension {
 
     private updateStatusBar(): void {
         const { level, lines, icon } = this.m_currentState;
-        
+
         // Use emoji for better visibility
         let emoji = '🟢';
         if (level === 'medium') emoji = '🟡';
         if (level === 'high') emoji = '🔴';
-        
+
         this.m_statusBarItem.text = `${emoji} ${lines} lines`;
         this.m_statusBarItem.tooltip = `Click to generate commit message (${lines} lines changed)`;
-        
+
         // Set background color for additional visibility
         if (level === 'high') {
             this.m_statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
@@ -247,28 +251,28 @@ class CommitReminderExtension {
         }
 
         const rootPath = workspaceFolders[0].uri.fsPath;
-        
+
         try {
             // Generate commit message
             const message = await this.generateCommitMessage(rootPath);
-            
+
             // Copy to clipboard
             await vscode.env.clipboard.writeText(message);
-            
+
             // Open new terminal
             const terminal = vscode.window.createTerminal('Git Commit');
             terminal.show();
-            
+
             // Navigate to workspace root
             terminal.sendText(`cd "${rootPath}"`);
-            
+
             // Show git status for context
             terminal.sendText('git status');
-            
+
             vscode.window.showInformationMessage(
                 `Commit message copied to clipboard: "${message}"`
             );
-            
+
         } catch (error) {
             vscode.window.showErrorMessage(`Failed to generate commit message: ${error}`);
         }
@@ -281,52 +285,52 @@ class CommitReminderExtension {
                 'git diff --name-only && git diff --cached --name-only',
                 { cwd: rootPath }
             );
-            
+
             const files = filesChanged.trim().split('\n').filter(f => f);
             const uniqueFiles = [...new Set(files)];
-            
+
             if (uniqueFiles.length === 0) {
                 return 'Initial commit';
             }
-            
+
             // Analyze file types and directories
             const extensions = new Set<string>();
             const directories = new Set<string>();
-            
+
             for (const file of uniqueFiles) {
                 const parts = file.split('/');
                 if (parts.length > 1) {
                     directories.add(parts[0]);
                 }
-                
+
                 const ext = file.split('.').pop();
                 if (ext && ext !== file) {
                     extensions.add(ext);
                 }
             }
-            
+
             // Get rough change summary
             const { stdout: diffStat } = await execAsync(
                 'git diff --shortstat && git diff --cached --shortstat',
                 { cwd: rootPath }
             );
-            
+
             const additions = (diffStat.match(/(\d+) insertion/g) || [])
                 .reduce((sum, match) => sum + parseInt(match, 10), 0);
             const deletions = (diffStat.match(/(\d+) deletion/g) || [])
                 .reduce((sum, match) => sum + parseInt(match, 10), 0);
-            
+
             // Generate contextual message
             return this.constructCommitMessage(uniqueFiles, extensions, directories, additions, deletions);
-            
+
         } catch (error) {
             return 'Update multiple files';
         }
     }
 
     private constructCommitMessage(
-        files: string[], 
-        extensions: Set<string>, 
+        files: string[],
+        extensions: Set<string>,
         directories: Set<string>,
         additions: number,
         deletions: number
@@ -342,13 +346,13 @@ class CommitReminderExtension {
                 return `Update ${fileName}`;
             }
         }
-        
+
         // Multiple files in same directory
         if (directories.size === 1) {
             const dir = Array.from(directories)[0];
             return `Refactor ${dir} module with ${files.length} file updates`;
         }
-        
+
         // Same file type
         if (extensions.size === 1) {
             const ext = Array.from(extensions)[0];
@@ -366,7 +370,7 @@ class CommitReminderExtension {
             const type = typeMap[ext] || ext.toUpperCase();
             return `Update ${type} files across ${files.length} modules`;
         }
-        
+
         // General changes
         if (additions > deletions * 2) {
             return `Add features across ${files.length} files`;
